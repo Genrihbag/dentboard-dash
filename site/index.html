@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<!-- Откуда брать status.json. Подставляет выкладка (workflow/dash.yml) — ветка data этого же
+     репозитория; без подстановки страница читает ./status.json рядом с собой. -->
+<meta name="dash-data" content="__DATA_URL__">
+<title>DentBoard — состояние</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #667085; --line: #e4e7ec;
+    --green: #12b76a; --red: #e5484d; --grey: #98a2b3;
+    --green-bg: #e7f8ef; --red-bg: #fdecec; --grey-bg: #eef0f3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1218; --card: #171b23; --text: #e6e8ec; --muted: #98a2b3; --line: #262c37;
+      --green: #32d583; --red: #ff6369; --grey: #667085;
+      --green-bg: #10291d; --red-bg: #2e1517; --grey-bg: #1f242d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 16px; font-weight: 600; }
+  .banner { border-radius: 12px; padding: 16px 18px; font-size: 18px; font-weight: 600; margin-bottom: 20px; }
+  .banner.green { background: var(--green-bg); color: var(--green); }
+  .banner.red { background: var(--red-bg); color: var(--red); }
+  .banner.grey { background: var(--grey-bg); color: var(--muted); }
+  .nodes { list-style: none; margin: 0 0 28px; padding: 0; background: var(--card);
+    border: 1px solid var(--line); border-radius: 12px; }
+  .nodes li { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .nodes li:first-child { border-top: 0; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .dot.green { background: var(--green); } .dot.red { background: var(--red); } .dot.grey { background: var(--grey); }
+  .name { flex: 1; min-width: 0; }
+  .note { color: var(--muted); font-size: 14px; text-align: right; }
+  h2 { font-size: 16px; margin: 0 0 8px; font-weight: 600; }
+  .feed { list-style: none; margin: 0; padding: 0; }
+  .feed li { padding: 6px 0; border-top: 1px solid var(--line); font-size: 15px; }
+  .feed time { color: var(--muted); display: inline-block; min-width: 92px; }
+  .feed .bad { color: var(--red); } .feed .good { color: var(--green); }
+  footer { margin-top: 24px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 480px) { .nodes li { flex-wrap: wrap; } .note { width: 100%; text-align: left; padding-left: 24px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>DentBoard — состояние</h1>
+  <div id="banner" class="banner grey" role="status">Загрузка…</div>
+  <ul id="nodes" class="nodes"></ul>
+  <h2>Что менялось</h2>
+  <ul id="feed" class="feed"></ul>
+  <footer id="foot">Проверка — каждые 5 минут, снаружи. Время московское.</footer>
+</main>
+<script type="module">
+  import { view } from "./lib/view.mjs";
+  const meta = document.querySelector('meta[name="dash-data"]').content;
+  const src = meta.startsWith("__") ? "./status.json" : meta;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  let data = null;
+  function render() {
+    const v = view(data, Date.now());
+    const banner = document.getElementById("banner");
+    banner.className = `banner ${v.color}`;
+    banner.textContent = v.headline;
+    const nodes = document.getElementById("nodes");
+    nodes.replaceChildren(...v.nodes.map((n) => {
+      const li = el("li");
+      li.append(el("span", `dot ${n.color}`), el("span", "name", n.name), el("span", "note", n.note));
+      return li;
+    }));
+    const feed = document.getElementById("feed");
+    feed.replaceChildren(...(v.feed.length ? v.feed : [{ when: "", text: "Смен пока не было", ok: true }]).map((f) => {
+      const li = el("li");
+      li.append(el("time", "", f.when), el("span", f.ok ? "good" : "bad", f.text));
+      return li;
+    }));
+    document.getElementById("foot").textContent =
+      `Проверка — каждые 5 минут, снаружи. Время московское.${v.checked ? ` Последняя проверка: ${v.checked}.` : ""}`;
+  }
+  async function load() {
+    try {
+      const r = await fetch(`${src}?t=${Math.floor(Date.now() / 60000)}`, { cache: "no-store" });
+      if (r.ok) data = await r.json();
+    } catch { /* сеть зрителя: остаётся прежнее, и оно постареет до серого само */ }
+    render();
+  }
+  load();
+  setInterval(load, 60000);
+  setInterval(render, 15000);
+</script>
+</body>
+</html>

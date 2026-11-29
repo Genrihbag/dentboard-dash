@@ -1,0 +1,85 @@
+# Табло dash.dentboard.ru — ОТКРЫТЫЙ репозиторий владельца (README.md, «Как завести»).
+# Кладётся в него как .github/workflows/dash.yml; остальное содержимое infra/dash — в корень.
+#
+# 🔴 БЕЗ СЕКРЕТОВ. Пробы — к публичным адресам, запись — встроенным github.token этого репозитория
+# (он выдаётся каждому запуску сам, его не заводят и не видят). Сторож test/run.mjs отвергает
+# этот файл, если в нём появится `secrets.`.
+#
+# КАК ИДЁТ РАЗ В 5 МИНУТ. Расписание GitHub не держит «каждые 5 минут»: запуски по cron опаздывают
+# на 10–30 минут и выпадают. Поэтому основной ход — ПЕТЛЯ в одном запуске (круг на границе каждых
+# 5 минут, ~5 ч 40 мин), в конце запуск зовёт себя заново (workflow_dispatch встроенным токеном
+# GitHub разрешает). Cron — страховка: если петля умерла, следующий запуск по расписанию её поднимет.
+# Группа concurrency держит одну петлю; лишние запуски ждут или заменяют друг друга.
+name: Табло
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["site/**", "lib/view.mjs", ".github/workflows/dash.yml"]
+
+# Права — ПО ЗАДАНИЮ, на верхнем уровне — ничего (ревью 28.11.2026). Прежде все четыре права были
+# общими, и петля проверок (5 ч 40 мин в одном запуске, ходит в сеть) держала заодно право
+# публиковать страницу и выпускать токен OIDC, которые ей не нужны. Сторож test/run.mjs сверяет
+# этот набор построчно.
+permissions: {}
+
+jobs:
+  check:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    concurrency:
+      group: dash-check
+      cancel-in-progress: false
+    permissions:
+      contents: write # ветка data — status.json
+      actions: write # перезапуск петли
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Проверяльщик и страница проверяются ДО первой публикации: красный тест — нет публикации,
+      # табло через 15 минут станет серым «не обновлялось» (видно), а не врёт.
+      - name: Тесты табло
+        run: node test/run.mjs
+      - name: Петля проверок
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash workflow/loop.sh
+
+  pages:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: dash-pages
+      cancel-in-progress: true
+    permissions:
+      contents: read # checkout
+      pages: write
+      id-token: write # deploy-pages подтверждает себя токеном OIDC
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Тесты табло
+        run: node test/run.mjs
+      - name: Сборка страницы
+        run: |
+          set -Eeuo pipefail
+          mkdir -p _site/lib
+          sed "s#__DATA_URL__#https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/data/status.json#" site/index.html > _site/index.html
+          grep -q "raw.githubusercontent.com/${GITHUB_REPOSITORY}/data/status.json" _site/index.html
+          cp lib/view.mjs _site/lib/view.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
